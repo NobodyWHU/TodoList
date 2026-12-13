@@ -1,0 +1,230 @@
+import SwiftUI
+import TodoCore
+
+public struct SidebarView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let store: TodoStore
+
+    public var body: some View {
+        let palette = AuroraPalette(colorScheme: colorScheme)
+        let counts = store.counts
+
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Smart Views
+                    VStack(alignment: .leading, spacing: 4) {
+                        sectionHeader("智能视图", palette: palette)
+                        ForEach(SmartView.allCases) { view in
+                            SidebarNavRow(
+                                title: view.title,
+                                icon: view.systemImage,
+                                iconColor: smartViewColor(view, palette: palette),
+                                count: counts.count(for: view),
+                                isSelected: store.selection == .smart(view),
+                                isAlertBadge: view == .today && counts.overdueCount > 0
+                            ) {
+                                store.selection = .smart(view)
+                                syncSelection()
+                            }
+                        }
+                    }
+
+                    // Custom Lists
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            sectionHeader("我的清单", palette: palette)
+                            Spacer()
+                            Button {
+                                store.presentNewListSheet()
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .buttonStyle(.plain)
+                            .help("新建清单 (⇧⌘N)")
+                            .padding(.trailing, 6)
+                        }
+
+                        if store.lists.isEmpty {
+                            Text("点击右上角 + 创建第一个清单")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.mutedText)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                        } else {
+                            ForEach(store.lists) { list in
+                                SidebarNavRow(
+                                    title: list.name,
+                                    icon: list.icon,
+                                    iconColor: Color(hex: list.colorHex),
+                                    count: counts.count(for: list.id),
+                                    isSelected: store.selection == .list(list.id),
+                                    isAlertBadge: false
+                                ) {
+                                    store.selection = .list(list.id)
+                                    syncSelection()
+                                }
+                                .contextMenu {
+                                    Button {
+                                        store.presentEditListSheet(list)
+                                    } label: {
+                                        Label("编辑清单", systemImage: "pencil")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        store.deleteList(list.id)
+                                    } label: {
+                                        Label("删除清单（任务移回收集箱）", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+            }
+
+            Divider()
+                .overlay(palette.border)
+
+            // Bottom Today Progress Card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bolt.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.accentSecondary)
+                        Text("今日推进")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                    Spacer()
+                    Text("\(counts.todayProgress.percentage)% (\(counts.todayProgress.completed)/\(counts.todayProgress.total))")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.accent)
+                }
+
+                AuroraProgressBar(ratio: counts.todayProgress.ratio)
+
+                HStack {
+                    Button {
+                        store.presentNewListSheet()
+                    } label: {
+                        Label("新建清单", systemImage: "plus")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Text("SQLite WAL")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(palette.mutedText)
+                }
+                .padding(.top, 2)
+            }
+            .padding(12)
+            .background(palette.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.border, lineWidth: 1)
+            )
+            .padding(12)
+        }
+        .background(palette.sidebarSurface)
+    }
+
+    private func sectionHeader(_ title: String, palette: AuroraPalette) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(palette.mutedText)
+            .textCase(.uppercase)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 2)
+    }
+
+    private func smartViewColor(_ view: SmartView, palette: AuroraPalette) -> Color {
+        switch view {
+        case .inbox: return Color(hex: "#38BDF8")
+        case .today: return palette.accent
+        case .upcoming: return palette.accentSecondary
+        case .all: return Color(hex: "#818CF8")
+        case .completed: return palette.success
+        }
+    }
+
+    private func syncSelection() {
+        let visible = store.visibleTasks
+        if let sel = store.selectedTaskId, visible.contains(where: { $0.id == sel }) {
+            return
+        }
+        store.selectedTaskId = visible.first?.id
+    }
+}
+
+private struct SidebarNavRow: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+    let icon: String
+    let iconColor: Color
+    let count: Int
+    let isSelected: Bool
+    let isAlertBadge: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let palette = AuroraPalette(colorScheme: colorScheme)
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isSelected ? palette.accent : iconColor)
+                    .frame(width: 18)
+
+                Text(title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? palette.primaryText : palette.primaryText.opacity(0.86))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(isAlertBadge ? palette.danger : (isSelected ? palette.accent : palette.mutedText))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            isAlertBadge ? palette.danger.opacity(0.16) : (isSelected ? palette.accentSoft : Color.clear),
+                            in: Capsule()
+                        )
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.activeCardGradient)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.cardHoverFill)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(isSelected ? palette.accentBorder : Color.clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}

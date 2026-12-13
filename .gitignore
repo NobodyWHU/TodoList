@@ -1,0 +1,23 @@
+# SwiftPM & build artifacts
+.build/
+.swiftpm/
+Package.resolved
+
+# App bundle & icon build outputs
+dist/
+
+# Xcode / IDE metadata
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Local database files (if ever placed in repo)
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

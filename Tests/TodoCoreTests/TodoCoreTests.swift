@@ -1,0 +1,207 @@
+import Foundation
+import Testing
+@testable import TodoCore
+
+@Suite("TodoCore Repository, Filter & Backup Tests")
+struct TodoCoreTests {
+    private var fixedCalendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        return cal
+    }
+
+    private func makeDate(year: Int, month: Int, day: Int, hour: Int = 10) -> Date {
+        let comps = DateComponents(year: year, month: month, day: day, hour: hour)
+        return fixedCalendar.date(from: comps)!
+    }
+
+    @Test("List deletion moves tasks back to Inbox and task deletion cascades subtasks")
+    func foreignKeyBehavior() throws {
+        let repo = try TodoRepository(inMemory: true)
+        let list = TodoList(name: "核心项目", icon: "cpu.fill", colorHex: "#A855F7")
+        try repo.upsertList(list)
+
+        let taskId = UUID()
+        let task = TodoTask(
+            id: taskId,
+            listId: list.id,
+            title: "完成架构评审",
+            priority: .high,
+            subtasks: [
+                Subtask(taskId: taskId, title: "子任务 1"),
+                Subtask(taskId: taskId, title: "子任务 2")
+            ]
+        )
+        try repo.upsertTask(task)
+
+        // Delete list -> task stays alive with listId == nil
+        try repo.deleteList(id: list.id)
+        let afterListDelete = try repo.fetchTasks()
+        #expect(afterListDelete.count == 1)
+        #expect(afterListDelete[0].listId == nil)
+        #expect(afterListDelete[0].subtasks.count == 2)
+
+        // Delete task -> subtasks cascade deleted
+        try repo.deleteTask(id: taskId)
+        let remainingTasks = try repo.fetchTasks()
+        let remainingSubRows = try repo.database.query("SELECT COUNT(*) AS cnt FROM subtasks;")
+        #expect(remainingTasks.isEmpty)
+        #expect(remainingSubRows.first?.int("cnt") == 0)
+    }
+
+    @Test("GTD Smart Views, Overdue Rescheduling, Search & Counts")
+    func filterAndCounts() throws {
+        let repo = try TodoRepository(inMemory: true)
+        let cal = fixedCalendar
+        let now = makeDate(year: 2026, month: 12, day: 12, hour: 15)
+        let yesterday = makeDate(year: 2026, month: 12, day: 11, hour: 0)
+        let today = makeDate(year: 2026, month: 12, day: 12, hour: 0)
+        let tomorrow = makeDate(year: 2026, month: 12, day: 13, hour: 0)
+        let nextWeek = makeDate(year: 2026, month: 12, day: 22, hour: 0)
+
+        let work = TodoList(name: "工作")
+        try repo.upsertList(work)
+
+        let inboxTask = TodoTask(title: "收集箱想法", notes: "买新显示器")
+        let overdueTask = TodoTask(listId: work.id, title: "逾期报告", priority: .high, dueDate: yesterday)
+        let todayTaskId = UUID()
+        let todayTask = TodoTask(
+            id: todayTaskId,
+            listId: work.id,
+            title: "今日评审",
+            priority: .medium,
+            dueDate: today,
+            subtasks: [Subtask(taskId: todayTaskId, title: "准备极光演示稿")]
+        )
+        let tomorrowTask = TodoTask(listId: work.id, title: "明日例会", dueDate: tomorrow)
+        let laterTask = TodoTask(listId: work.id, title: "月底复盘", dueDate: nextWeek)
+        let doneToday = TodoTask(
+            listId: work.id,
+            title: "已完成备份",
+            dueDate: today,
+            isCompleted: true,
+            completedAt: now
+        )
+
+        for t in [inboxTask, overdueTask, todayTask, tomorrowTask, laterTask, doneToday] {
+            try repo.upsertTask(t)
+        }
+
+        let allTasks = try repo.fetchTasks()
+        let lists = try repo.fetchLists()
+
+        let counts = TaskFilterEngine.computeCounts(tasks: allTasks, lists: lists, now: now, calendar: cal)
+        #expect(counts.count(for: .inbox) == 1)
+        #expect(counts.count(for: .today) == 2) // overdue + today
+        #expect(counts.overdueCount == 1)
+        #expect(counts.count(for: .upcoming) == 2) // tomorrow + nextWeek
+        #expect(counts.count(for: .all) == 5)
+        #expect(counts.count(for: .completed) == 1)
+        #expect(counts.todayProgress.completed == 1)
+        #expect(counts.todayProgress.total == 3)
+
+        // Subtask full-text search
+        let searchHits = TaskFilterEngine.filteredTasks(
+            from: allTasks,
+            selection: .smart(.all),
+            options: FilterOptions(searchText: "极光演示稿"),
+            now: now,
+            calendar: cal
+        )
+        #expect(searchHits.count == 1)
+        #expect(searchHits[0].id == todayTaskId)
+
+        // Upcoming sections grouping
+        let upcoming = TaskFilterEngine.filteredTasks(from: allTasks, selection: .smart(.upcoming), now: now, calendar: cal)
+        let sections = TaskFilterEngine.sections(for: upcoming, selection: .smart(.upcoming), now: now, calendar: cal)
+        #expect(sections.map(\.id) == ["tomorrow", "later"])
+
+        // Reschedule overdue to today
+        let moved = try repo.rescheduleOverdueToToday(now: now, calendar: cal)
+        #expect(moved == 1)
+        let refreshed = try repo.fetchTasks()
+        let refreshedCounts = TaskFilterEngine.computeCounts(tasks: refreshed, lists: lists, now: now, calendar: cal)
+        #expect(refreshedCounts.overdueCount == 0)
+        #expect(refreshedCounts.count(for: .today) == 2)
+    }
+
+    @Test("Markdown export and JSON backup/restore round-trip (merge & replace)")
+    func backupRoundTrip() throws {
+        let repoA = try TodoRepository(inMemory: true)
+        let cal = fixedCalendar
+        let now = makeDate(year: 2026, month: 12, day: 12, hour: 20)
+
+        let list = TodoList(name: "研发清单", icon: "terminal.fill", colorHex: "#2DD4BF")
+        try repoA.upsertList(list)
+
+        let tid = UUID()
+        let t1 = TodoTask(
+            id: tid,
+            listId: list.id,
+            title: "打包 TodoList.app",
+            notes: "需要执行 codesign 签名",
+            priority: .high,
+            dueDate: now,
+            subtasks: [
+                Subtask(taskId: tid, title: "生成 AppIcon.icns", isCompleted: true),
+                Subtask(taskId: tid, title: "安装到 Applications", isCompleted: false)
+            ]
+        )
+        let t2 = TodoTask(title: "未分类想法")
+        try repoA.upsertTask(t1)
+        try repoA.upsertTask(t2)
+
+        let listsA = try repoA.fetchLists()
+        let tasksA = try repoA.fetchTasks()
+
+        // Verify Markdown format
+        let md = BackupService.exportMarkdown(lists: listsA, tasks: tasksA, generatedAt: now, calendar: cal)
+        #expect(md.contains("# TodoList 待办导出"))
+        #expect(md.contains("## 收集箱"))
+        #expect(md.contains("## 研发清单"))
+        #expect(md.contains("- [ ] 打包 TodoList.app `[高] · 截止 2026-12-12`"))
+        #expect(md.contains("  - [x] 生成 AppIcon.icns"))
+        #expect(md.contains("  - [ ] 安装到 Applications"))
+
+        // Export JSON and restore into a brand new repo
+        let jsonData = try BackupService.exportJSON(lists: listsA, tasks: tasksA, exportedAt: now)
+        let repoB = try TodoRepository(inMemory: true)
+        let existingLocal = TodoTask(title: "本地原有待办")
+        try repoB.upsertTask(existingLocal)
+
+        // Merge keeps existing local task + adds imported ones
+        let mergeSummary = try BackupService.restore(from: jsonData, mode: .merge, into: repoB)
+        #expect(mergeSummary.listCount == 1)
+        #expect(mergeSummary.taskCount == 2)
+        #expect(try repoB.fetchTasks().count == 3)
+
+        // Replace leaves only backup contents
+        _ = try BackupService.restore(from: jsonData, mode: .replace, into: repoB)
+        let replacedTasks = try repoB.fetchTasks()
+        #expect(replacedTasks.count == 2)
+        let restoredMain = replacedTasks.first { $0.id == tid }
+        #expect(restoredMain?.subtasks.count == 2)
+        #expect(restoredMain?.notes == "需要执行 codesign 签名")
+    }
+
+    @Test("File-backed SQLite WAL database persists across reopen")
+    func filePersistenceAcrossReopen() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("TodoListTest-\(UUID().uuidString)")
+        let dbPath = tmpDir.appendingPathComponent("test.sqlite").path
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        do {
+            let db = try SQLiteDatabase(path: dbPath)
+            let repo = try TodoRepository(database: db)
+            try repo.upsertTask(TodoTask(title: "跨重启持久化验证", priority: .high))
+        }
+
+        // Reopen fresh instance from disk
+        let db2 = try SQLiteDatabase(path: dbPath)
+        let repo2 = try TodoRepository(database: db2)
+        let tasks = try repo2.fetchTasks()
+        #expect(tasks.count == 1)
+        #expect(tasks[0].title == "跨重启持久化验证")
+        #expect(tasks[0].priority == .high)
+    }
+}
