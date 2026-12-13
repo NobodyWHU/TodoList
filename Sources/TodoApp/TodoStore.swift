@@ -3,6 +3,22 @@ import Observation
 import SwiftUI
 import TodoCore
 
+public enum ListDeletePreference: String, CaseIterable, Identifiable, Sendable {
+    case ask
+    case moveTasksToInbox
+    case deleteTasks
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .ask: return "每次删除时询问"
+        case .moveTasksToInbox: return "默认保留待办并移回收集箱"
+        case .deleteTasks: return "默认连同清单内待办一起删除"
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class TodoStore {
@@ -19,7 +35,9 @@ public final class TodoStore {
 
     public var isListEditorPresented: Bool = false
     public var editingList: TodoList?
-    public var isReminderSettingsPresented: Bool = false
+    public var pendingDeleteList: TodoList?
+    public var isSettingsPresented: Bool = false
+    public var settingsTab: SettingsTab = .appearance
 
     public var focusQuickAddToken: Int = 0
     public var focusSearchToken: Int = 0
@@ -249,6 +267,11 @@ public final class TodoStore {
 
     // MARK: - List Actions
 
+    public func openSettings(tab: SettingsTab = .appearance) {
+        settingsTab = tab
+        isSettingsPresented = true
+    }
+
     public func presentNewListSheet() {
         editingList = nil
         isListEditorPresented = true
@@ -284,15 +307,56 @@ public final class TodoStore {
         }
     }
 
-    public func deleteList(_ id: UUID) {
+    public func totalTaskCount(inList id: UUID) -> Int {
+        tasks.filter { $0.listId == id }.count
+    }
+
+    public func requestDeleteList(_ list: TodoList, preference: ListDeletePreference) {
+        switch preference {
+        case .ask:
+            pendingDeleteList = list
+        case .moveTasksToInbox:
+            deleteList(list.id, strategy: .moveTasksToInbox)
+        case .deleteTasks:
+            deleteList(list.id, strategy: .deleteTasks)
+        }
+    }
+
+    public func deleteList(_ id: UUID, strategy: ListDeleteStrategy = .moveTasksToInbox) {
         let name = lists.first(where: { $0.id == id })?.name ?? ""
         do {
-            try repository.deleteList(id: id)
+            try repository.deleteList(id: id, strategy: strategy)
             if selection == .list(id) {
                 selection = .smart(.inbox)
             }
+            if let sel = selectedTaskId, strategy == .deleteTasks,
+               tasks.first(where: { $0.id == sel })?.listId == id {
+                selectedTaskId = nil
+            }
             reload()
-            showToast("已删除清单「\(name)」，其下任务已移回收集箱")
+            if selectedTaskId == nil {
+                selectedTaskId = visibleTasks.first?.id
+            }
+            if strategy == .deleteTasks {
+                showToast("已删除清单「\(name)」及其下全部待办")
+            } else {
+                showToast("已删除清单「\(name)」，其下待办已移回收集箱")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func moveList(_ id: UUID, offset: Int) {
+        guard let index = lists.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + offset
+        guard target >= 0 && target < lists.count else { return }
+        var reordered = lists
+        let item = reordered.remove(at: index)
+        reordered.insert(item, at: target)
+        do {
+            try repository.reorderLists(orderedIds: reordered.map(\.id))
+            reload()
         } catch {
             errorMessage = error.localizedDescription
         }

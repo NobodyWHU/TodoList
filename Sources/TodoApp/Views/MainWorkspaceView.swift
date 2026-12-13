@@ -5,12 +5,15 @@ public struct MainWorkspaceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: TodoStore
     @Bindable var notificationManager: NotificationManager
+    @Binding var themeStyle: AppThemeStyle
     @Binding var appearanceMode: AppearanceMode
+    @Binding var enableAmbientGlow: Bool
+    @Binding var compactMenuBarIcon: Bool
 
     @FocusState private var isSearchFocused: Bool
 
     public var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
 
         ZStack(alignment: .bottom) {
             AuroraBackgroundView()
@@ -31,12 +34,18 @@ public struct MainWorkspaceView: View {
                         Text("TodoList")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(palette.primaryText)
-                        Text("AURORA")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.accentSoft, in: Capsule())
+                        Button {
+                            store.openSettings(tab: .appearance)
+                        } label: {
+                            Text(themeStyle.badgeCode)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.accentSoft, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击切换界面主题风格")
                     }
 
                     Spacer()
@@ -111,7 +120,7 @@ public struct MainWorkspaceView: View {
 
                     // Daily Reminder Settings Button
                     Button {
-                        store.isReminderSettingsPresented = true
+                        store.openSettings(tab: .reminders)
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: notificationManager.config.isMasterEnabled ? "bell.badge.fill" : "bell.slash")
@@ -136,6 +145,25 @@ public struct MainWorkspaceView: View {
                     }
                     .buttonStyle(.plain)
                     .help("配置每日定时提醒（默认 12:00 · 20:00）与开机自启")
+
+                    // Settings Button (Theme, Reminders, Storage)
+                    Button {
+                        store.openSettings(tab: .appearance)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 12))
+                            Text("设置")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(palette.cardFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开设置：切换 6 套界面主题、定时提醒与备份 (⌘,)")
 
                     // Backup / Export Menu
                     Menu {
@@ -212,10 +240,22 @@ public struct MainWorkspaceView: View {
         .sheet(isPresented: $store.isListEditorPresented) {
             ListEditorSheet(store: store, existingList: store.editingList)
                 .preferredColorScheme(appearanceMode.preferredColorScheme)
+                .environment(\.appThemeStyle, themeStyle)
+                .environment(\.enableAmbientGlow, enableAmbientGlow)
         }
-        .sheet(isPresented: $store.isReminderSettingsPresented) {
-            ReminderSettingsSheet(store: store, notificationManager: notificationManager)
-                .preferredColorScheme(appearanceMode.preferredColorScheme)
+        .sheet(isPresented: $store.isSettingsPresented) {
+            SettingsSheet(
+                store: store,
+                notificationManager: notificationManager,
+                selectedTab: $store.settingsTab,
+                themeStyle: $themeStyle,
+                appearanceMode: $appearanceMode,
+                enableAmbientGlow: $enableAmbientGlow,
+                compactMenuBarIcon: $compactMenuBarIcon
+            )
+            .preferredColorScheme(appearanceMode.preferredColorScheme)
+            .environment(\.appThemeStyle, themeStyle)
+            .environment(\.enableAmbientGlow, enableAmbientGlow)
         }
         .alert("操作提示", isPresented: Binding(
             get: { store.errorMessage != nil },
@@ -224,6 +264,38 @@ public struct MainWorkspaceView: View {
             Button("确定", role: .cancel) { store.errorMessage = nil }
         } message: {
             Text(store.errorMessage ?? "")
+        }
+        .confirmationDialog(
+            "删除清单「\(store.pendingDeleteList?.name ?? "")」",
+            isPresented: Binding(
+                get: { store.pendingDeleteList != nil },
+                set: { if !$0 { store.pendingDeleteList = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = store.pendingDeleteList {
+                let count = store.totalTaskCount(inList: target.id)
+                Button(count > 0 ? "仅删除清单（将 \(count) 项待办移回收集箱）" : "确认删除清单") {
+                    store.deleteList(target.id, strategy: .moveTasksToInbox)
+                    store.pendingDeleteList = nil
+                }
+                if count > 0 {
+                    Button("连同清单内 \(count) 项待办一起删除", role: .destructive) {
+                        store.deleteList(target.id, strategy: .deleteTasks)
+                        store.pendingDeleteList = nil
+                    }
+                }
+                Button("取消", role: .cancel) {
+                    store.pendingDeleteList = nil
+                }
+            }
+        } message: {
+            if let target = store.pendingDeleteList {
+                let count = store.totalTaskCount(inList: target.id)
+                Text(count > 0
+                     ? "该清单下包含 \(count) 项待办（含已完成），请选择处理方式。您也可以在「设置 → 清单管理」中配置默认删除行为。"
+                     : "该清单下暂无待办，确认删除后不可撤销。")
+            }
         }
         .onChange(of: store.focusSearchToken) { _, _ in
             isSearchFocused = true

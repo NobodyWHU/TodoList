@@ -91,6 +91,20 @@ public enum TaskSortOrder: String, Codable, CaseIterable, Sendable, Hashable, Id
     }
 }
 
+public enum ListDeleteStrategy: String, Codable, CaseIterable, Sendable, Hashable, Identifiable {
+    case moveTasksToInbox
+    case deleteTasks
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .moveTasksToInbox: return "保留待办并移回收集箱"
+        case .deleteTasks: return "连同清单内待办一起删除"
+        }
+    }
+}
+
 public struct TodoList: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String

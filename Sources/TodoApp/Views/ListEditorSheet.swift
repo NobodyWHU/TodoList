@@ -4,24 +4,28 @@ import TodoCore
 public struct ListEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeStyle) private var themeStyle
+    @AppStorage("listDeletePreference") private var listDeletePrefRaw: String = ListDeletePreference.ask.rawValue
 
     let store: TodoStore
     let existingList: TodoList?
+    var onRequestDelete: ((TodoList) -> Void)? = nil
 
     @State private var name: String
     @State private var selectedIcon: String
     @State private var selectedColorHex: String
 
-    public init(store: TodoStore, existingList: TodoList?) {
+    public init(store: TodoStore, existingList: TodoList?, onRequestDelete: ((TodoList) -> Void)? = nil) {
         self.store = store
         self.existingList = existingList
+        self.onRequestDelete = onRequestDelete
         _name = State(initialValue: existingList?.name ?? "")
         _selectedIcon = State(initialValue: existingList?.icon ?? "sparkles")
         _selectedColorHex = State(initialValue: existingList?.colorHex ?? "#A855F7")
     }
 
     public var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
         ZStack {
             AuroraBackgroundView()
             VStack(alignment: .leading, spacing: 18) {
@@ -118,6 +122,22 @@ public struct ListEditorSheet: View {
                 Spacer(minLength: 4)
 
                 HStack {
+                    if let existingList {
+                        Button(role: .destructive) {
+                            let pref = ListDeletePreference(rawValue: listDeletePrefRaw) ?? .ask
+                            dismiss()
+                            if let onRequestDelete {
+                                onRequestDelete(existingList)
+                            } else {
+                                store.requestDeleteList(existingList, preference: pref)
+                            }
+                        } label: {
+                            Label("删除清单", systemImage: "trash")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(palette.danger)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Spacer()
                     Button("取消") { dismiss() }
                         .keyboardShortcut(.cancelAction)

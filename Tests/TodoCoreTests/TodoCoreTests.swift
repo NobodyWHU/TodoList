@@ -247,4 +247,39 @@ struct TodoCoreTests {
         #expect(config.activeSlots.isEmpty)
         #expect(config.summaryText == "已关闭")
     }
+
+    @Test("List reordering and deleteList with deleteTasks strategy cascade subtasks")
+    func listReorderAndDeleteStrategy() throws {
+        let repo = try TodoRepository(inMemory: true)
+        let listA = TodoList(name: "清单 A", sortOrder: 0)
+        let listB = TodoList(name: "清单 B", sortOrder: 1)
+        let listC = TodoList(name: "清单 C", sortOrder: 2)
+        try repo.upsertList(listA)
+        try repo.upsertList(listB)
+        try repo.upsertList(listC)
+
+        // Reorder C -> A -> B
+        try repo.reorderLists(orderedIds: [listC.id, listA.id, listB.id])
+        let reordered = try repo.fetchLists()
+        #expect(reordered.map(\.id) == [listC.id, listA.id, listB.id])
+
+        // Add task + subtask under listB and delete with .deleteTasks
+        let tid = UUID()
+        let taskInB = TodoTask(
+            id: tid,
+            listId: listB.id,
+            title: "属于 B 的任务",
+            subtasks: [Subtask(taskId: tid, title: "B 的子步骤")]
+        )
+        let taskInA = TodoTask(listId: listA.id, title: "属于 A 的任务")
+        try repo.upsertTask(taskInB)
+        try repo.upsertTask(taskInA)
+
+        try repo.deleteList(id: listB.id, strategy: .deleteTasks)
+        let remainingTasks = try repo.fetchTasks()
+        let subCount = try repo.database.query("SELECT COUNT(*) AS cnt FROM subtasks;").first?.int("cnt") ?? -1
+        #expect(remainingTasks.count == 1)
+        #expect(remainingTasks[0].listId == listA.id)
+        #expect(subCount == 0)
+    }
 }

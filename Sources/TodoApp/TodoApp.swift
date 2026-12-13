@@ -31,8 +31,22 @@ struct TodoListApp: App {
     @NSApplicationDelegateAdaptor(TodoAppDelegate.self) private var appDelegate
     @State private var store = TodoStore.makeDefault()
     @State private var notificationManager = NotificationManager.shared
+    @AppStorage("appThemeStyle") private var themeStyleRaw: String = AppThemeStyle.aurora.rawValue
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.dark.rawValue
+    @AppStorage("enableAmbientGlow") private var enableAmbientGlow: Bool = true
+    @AppStorage("compactMenuBarIcon") private var compactMenuBarIcon: Bool = true
     @Environment(\.openWindow) private var openWindow
+
+    private var themeBinding: Binding<AppThemeStyle> {
+        Binding(
+            get: { AppThemeStyle(rawValue: themeStyleRaw) ?? .aurora },
+            set: { themeStyleRaw = $0.rawValue }
+        )
+    }
+
+    private var currentTheme: AppThemeStyle {
+        AppThemeStyle(rawValue: themeStyleRaw) ?? .aurora
+    }
 
     private var appearanceBinding: Binding<AppearanceMode> {
         Binding(
@@ -50,29 +64,34 @@ struct TodoListApp: App {
             MainWorkspaceView(
                 store: store,
                 notificationManager: notificationManager,
-                appearanceMode: appearanceBinding
+                themeStyle: themeBinding,
+                appearanceMode: appearanceBinding,
+                enableAmbientGlow: $enableAmbientGlow,
+                compactMenuBarIcon: $compactMenuBarIcon
             )
-                .preferredColorScheme(currentAppearance.preferredColorScheme)
-                .frame(minWidth: 880, minHeight: 560)
-                .onAppear {
-                    notificationManager.start(with: store.counts)
+            .preferredColorScheme(currentAppearance.preferredColorScheme)
+            .environment(\.appThemeStyle, currentTheme)
+            .environment(\.enableAmbientGlow, enableAmbientGlow)
+            .frame(minWidth: 880, minHeight: 560)
+            .onAppear {
+                notificationManager.start(with: store.counts)
+            }
+            .onChange(of: store.tasks) { _, _ in
+                Task {
+                    await notificationManager.reschedule(counts: store.counts)
                 }
-                .onChange(of: store.tasks) { _, _ in
-                    Task {
-                        await notificationManager.reschedule(counts: store.counts)
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .todoReopenMainWindow)) { _ in
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .todoOpenTodayFromNotification)) { _ in
-                    store.selection = .smart(.today)
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
-                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .todoReopenMainWindow)) { _ in
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .todoOpenTodayFromNotification)) { _ in
+                store.selection = .smart(.today)
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
-        .defaultSize(width: 1080, height: 680)
+        .defaultSize(width: 1100, height: 690)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("新建待办") {
@@ -106,12 +125,57 @@ struct TodoListApp: App {
             }
 
             CommandGroup(after: .appSettings) {
-                Button("定时提醒设置 (12:00 / 20:00)...") {
+                Button("设置（主题 / 定时提醒 / 备份）...") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
-                    store.isReminderSettingsPresented = true
+                    store.openSettings(tab: .appearance)
                 }
                 .keyboardShortcut(",", modifiers: .command)
+            }
+
+            CommandMenu("主题") {
+                Section("自然小清新") {
+                    ForEach(AppThemeStyle.styles(in: .fresh)) { style in
+                        Button {
+                            themeStyleRaw = style.rawValue
+                            appearanceRaw = style.recommendedAppearance.rawValue
+                            store.showToast("已切换主题：\(style.name)")
+                        } label: {
+                            if currentTheme == style {
+                                Label(style.name, systemImage: "checkmark")
+                            } else {
+                                Text(style.name)
+                            }
+                        }
+                    }
+                }
+                Section("科技未来风") {
+                    ForEach(AppThemeStyle.styles(in: .tech)) { style in
+                        Button {
+                            themeStyleRaw = style.rawValue
+                            appearanceRaw = style.recommendedAppearance.rawValue
+                            store.showToast("已切换主题：\(style.name)")
+                        } label: {
+                            if currentTheme == style {
+                                Label(style.name, systemImage: "checkmark")
+                            } else {
+                                Text(style.name)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                ForEach(AppearanceMode.allCases) { mode in
+                    Button {
+                        appearanceRaw = mode.rawValue
+                    } label: {
+                        if currentAppearance == mode {
+                            Label("外观：\(mode.label)", systemImage: "checkmark")
+                        } else {
+                            Text("外观：\(mode.label)")
+                        }
+                    }
+                }
             }
 
             CommandMenu("导航") {
@@ -141,13 +205,25 @@ struct TodoListApp: App {
                 notificationManager: notificationManager,
                 appearanceMode: appearanceBinding
             )
-                .preferredColorScheme(currentAppearance.preferredColorScheme)
+            .preferredColorScheme(currentAppearance.preferredColorScheme)
+            .environment(\.appThemeStyle, currentTheme)
+            .environment(\.enableAmbientGlow, enableAmbientGlow)
         } label: {
             let todayCount = store.counts.count(for: .today)
-            HStack(spacing: 4) {
-                Image(systemName: todayCount > 0 ? "checkmark.circle.fill" : "checkmark.circle")
-                Text(todayCount > 0 ? "\(todayCount)" : "ToDo")
-                    .monospacedDigit()
+            if compactMenuBarIcon {
+                HStack(spacing: 3) {
+                    Image(systemName: todayCount > 0 ? "checkmark.circle.fill" : "checkmark.circle")
+                    if todayCount > 0 {
+                        Text("\(todayCount)")
+                            .monospacedDigit()
+                    }
+                }
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: todayCount > 0 ? "checkmark.circle.fill" : "checkmark.circle")
+                    Text(todayCount > 0 ? "\(todayCount)" : "ToDo")
+                        .monospacedDigit()
+                }
             }
         }
         .menuBarExtraStyle(.window)

@@ -4,6 +4,7 @@ import TodoCore
 
 public struct MenuBarPopoverView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeStyle) private var themeStyle
     @Environment(\.openWindow) private var openWindow
 
     let store: TodoStore
@@ -14,7 +15,7 @@ public struct MenuBarPopoverView: View {
     @State private var quickText: String = ""
 
     public var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
         let items = store.tasksForPopover(tab: activeTab)
         let counts = store.counts
 
@@ -177,7 +178,18 @@ public struct MenuBarPopoverView: View {
                     Spacer()
 
                     Button {
-                        store.isReminderSettingsPresented = true
+                        store.openSettings(tab: .appearance)
+                        openMainWindow()
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开设置与主题切换")
+
+                    Button {
+                        store.openSettings(tab: .reminders)
                         openMainWindow()
                     } label: {
                         HStack(spacing: 3) {

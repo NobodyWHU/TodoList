@@ -3,6 +3,7 @@ import TodoCore
 
 public struct TaskListView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeStyle) private var themeStyle
     @Bindable var store: TodoStore
 
     @State private var quickTitle: String = ""
@@ -17,7 +18,7 @@ public struct TaskListView: View {
     }()
 
     public var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
         let sections = store.visibleSections
 
         VStack(spacing: 0) {
@@ -295,6 +296,7 @@ public struct TaskListView: View {
 
 private struct TaskRowCard: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeStyle) private var themeStyle
     let task: TodoTask
     let list: TodoList?
     let isSelected: Bool
@@ -313,7 +315,7 @@ private struct TaskRowCard: View {
     }()
 
     var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
         let overdue = task.isOverdue()
 
         HStack(alignment: .top, spacing: 11) {
@@ -398,18 +400,18 @@ private struct TaskRowCard: View {
         .padding(.vertical, 10)
         .background {
             if isSelected {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
                     .fill(palette.activeCardGradient)
             } else {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
                     .fill(isHovered ? palette.cardHoverFill : palette.cardFill)
             }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
                 .strokeBorder(isSelected ? palette.accentBorder : (isHovered ? palette.accentBorder.opacity(0.45) : palette.border), lineWidth: 1)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
         .contextMenu {

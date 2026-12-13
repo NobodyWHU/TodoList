@@ -3,6 +3,7 @@ import TodoCore
 
 public struct TaskDetailView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeStyle) private var themeStyle
     let store: TodoStore
 
     @State private var draftTitle: String = ""
@@ -18,7 +19,7 @@ public struct TaskDetailView: View {
     }()
 
     public var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
 
         Group {
             if let task = store.selectedTask {

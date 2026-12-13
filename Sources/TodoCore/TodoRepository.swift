@@ -181,12 +181,32 @@ public final class TodoRepository: @unchecked Sendable {
         )
     }
 
-    public func deleteList(id: UUID) throws {
-        // Foreign key ON DELETE SET NULL moves tasks back to Inbox safely
-        try database.run(
-            "DELETE FROM todo_lists WHERE id = ?;",
-            bindings: [.text(id.uuidString)]
-        )
+    public func deleteList(id: UUID, strategy: ListDeleteStrategy = .moveTasksToInbox) throws {
+        try database.inTransaction {
+            if strategy == .deleteTasks {
+                // Subtasks cascade-delete automatically via foreign key ON DELETE CASCADE
+                try database.run(
+                    "DELETE FROM todo_tasks WHERE list_id = ?;",
+                    bindings: [.text(id.uuidString)]
+                )
+            }
+            // If .moveTasksToInbox, foreign key ON DELETE SET NULL moves tasks back to Inbox safely
+            try database.run(
+                "DELETE FROM todo_lists WHERE id = ?;",
+                bindings: [.text(id.uuidString)]
+            )
+        }
+    }
+
+    public func reorderLists(orderedIds: [UUID]) throws {
+        try database.inTransaction {
+            for (index, id) in orderedIds.enumerated() {
+                try database.run(
+                    "UPDATE todo_lists SET sort_order = ? WHERE id = ?;",
+                    bindings: [.integer(Int64(index)), .text(id.uuidString)]
+                )
+            }
+        }
     }
 
     // MARK: - Tasks

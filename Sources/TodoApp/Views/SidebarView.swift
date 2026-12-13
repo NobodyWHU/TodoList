@@ -3,10 +3,16 @@ import TodoCore
 
 public struct SidebarView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeStyle) private var themeStyle
+    @AppStorage("listDeletePreference") private var listDeletePrefRaw: String = ListDeletePreference.ask.rawValue
     let store: TodoStore
 
+    private var deletePreference: ListDeletePreference {
+        ListDeletePreference(rawValue: listDeletePrefRaw) ?? .ask
+    }
+
     public var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
         let counts = store.counts
 
         VStack(spacing: 0) {
@@ -32,9 +38,19 @@ public struct SidebarView: View {
 
                     // Custom Lists
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                        HStack(spacing: 6) {
                             sectionHeader("我的清单", palette: palette)
                             Spacer()
+                            Button {
+                                store.openSettings(tab: .lists)
+                            } label: {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(palette.mutedText)
+                            }
+                            .buttonStyle(.plain)
+                            .help("管理清单（排序 / 增删 / 配置删除策略）")
+
                             Button {
                                 store.presentNewListSheet()
                             } label: {
@@ -61,7 +77,9 @@ public struct SidebarView: View {
                                     iconColor: Color(hex: list.colorHex),
                                     count: counts.count(for: list.id),
                                     isSelected: store.selection == .list(list.id),
-                                    isAlertBadge: false
+                                    isAlertBadge: false,
+                                    onEdit: { store.presentEditListSheet(list) },
+                                    onDelete: { store.requestDeleteList(list, preference: deletePreference) }
                                 ) {
                                     store.selection = .list(list.id)
                                     syncSelection()
@@ -72,11 +90,16 @@ public struct SidebarView: View {
                                     } label: {
                                         Label("编辑清单", systemImage: "pencil")
                                     }
+                                    Button {
+                                        store.openSettings(tab: .lists)
+                                    } label: {
+                                        Label("管理清单顺序...", systemImage: "arrow.up.arrow.down")
+                                    }
                                     Divider()
                                     Button(role: .destructive) {
-                                        store.deleteList(list.id)
+                                        store.requestDeleteList(list, preference: deletePreference)
                                     } label: {
-                                        Label("删除清单（任务移回收集箱）", systemImage: "trash")
+                                        Label("删除清单...", systemImage: "trash")
                                     }
                                 }
                             }
@@ -168,63 +191,94 @@ public struct SidebarView: View {
 
 private struct SidebarNavRow: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeStyle) private var themeStyle
     let title: String
     let icon: String
     let iconColor: Color
     let count: Int
     let isSelected: Bool
     let isAlertBadge: Bool
+    var onEdit: (() -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
     let action: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
-        let palette = AuroraPalette(colorScheme: colorScheme)
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(isSelected ? palette.accent : iconColor)
-                    .frame(width: 18)
+        let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
+        HStack(spacing: 6) {
+            Button(action: action) {
+                HStack(spacing: 9) {
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isSelected ? palette.accent : iconColor)
+                        .frame(width: 18)
 
-                Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? palette.primaryText : palette.primaryText.opacity(0.86))
-                    .lineLimit(1)
+                    Text(title)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? palette.primaryText : palette.primaryText.opacity(0.86))
+                        .lineLimit(1)
 
-                Spacer(minLength: 4)
-
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(isAlertBadge ? palette.danger : (isSelected ? palette.accent : palette.mutedText))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            isAlertBadge ? palette.danger.opacity(0.16) : (isSelected ? palette.accentSoft : Color.clear),
-                            in: Capsule()
-                        )
+                    Spacer(minLength: 4)
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(palette.activeCardGradient)
-                } else if isHovered {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(palette.cardHoverFill)
+            .buttonStyle(.plain)
+
+            if isHovered, (onEdit != nil || onDelete != nil) {
+                HStack(spacing: 4) {
+                    if let onEdit {
+                        Button(action: onEdit) {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(palette.secondaryText)
+                                .frame(width: 20, height: 20)
+                                .background(palette.cardFill, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("编辑清单")
+                    }
+                    if let onDelete {
+                        Button(action: onDelete) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.danger)
+                                .frame(width: 20, height: 20)
+                                .background(palette.danger.opacity(0.14), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("删除清单")
+                    }
                 }
+                .transition(.opacity)
+            } else if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(isAlertBadge ? palette.danger : (isSelected ? palette.accent : palette.mutedText))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        isAlertBadge ? palette.danger.opacity(0.16) : (isSelected ? palette.accentSoft : Color.clear),
+                        in: Capsule()
+                    )
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isSelected ? palette.accentBorder : Color.clear, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.activeCardGradient)
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.cardHoverFill)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isSelected ? palette.accentBorder : Color.clear, lineWidth: 1)
+        )
         .onHover { isHovered = $0 }
     }
 }
