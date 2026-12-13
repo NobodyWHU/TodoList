@@ -28,7 +28,10 @@ public struct SidebarView: View {
                                 iconColor: smartViewColor(view, palette: palette),
                                 count: counts.count(for: view),
                                 isSelected: store.selection == .smart(view),
-                                isAlertBadge: view == .today && counts.overdueCount > 0
+                                isAlertBadge: view == .today && counts.overdueCount > 0,
+                                onTaskDrop: { taskId in
+                                    store.moveTask(taskId, to: .smart(view))
+                                }
                             ) {
                                 store.selection = .smart(view)
                                 syncSelection()
@@ -79,7 +82,10 @@ public struct SidebarView: View {
                                     isSelected: store.selection == .list(list.id),
                                     isAlertBadge: false,
                                     onEdit: { store.presentEditListSheet(list) },
-                                    onDelete: { store.requestDeleteList(list, preference: deletePreference) }
+                                    onDelete: { store.requestDeleteList(list, preference: deletePreference) },
+                                    onTaskDrop: { taskId in
+                                        store.moveTask(taskId, to: .list(list.id))
+                                    }
                                 ) {
                                     store.selection = .list(list.id)
                                     syncSelection()
@@ -200,9 +206,11 @@ private struct SidebarNavRow: View {
     let isAlertBadge: Bool
     var onEdit: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    var onTaskDrop: ((UUID) -> Bool)? = nil
     let action: () -> Void
 
     @State private var isHovered = false
+    @State private var isDropTargeted = false
 
     var body: some View {
         let palette = AuroraPalette(style: themeStyle, colorScheme: colorScheme)
@@ -267,7 +275,10 @@ private struct SidebarNavRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background {
-            if isSelected {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.accentSoft)
+            } else if isSelected {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(palette.activeCardGradient)
             } else if isHovered {
@@ -277,8 +288,23 @@ private struct SidebarNavRow: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(isSelected ? palette.accentBorder : Color.clear, lineWidth: 1)
+                .strokeBorder(
+                    isDropTargeted ? palette.accent : (isSelected ? palette.accentBorder : Color.clear),
+                    lineWidth: isDropTargeted ? 1.6 : 1
+                )
         )
+        .scaleEffect(isDropTargeted ? 1.02 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: isDropTargeted)
         .onHover { isHovered = $0 }
+        .dropDestination(for: String.self) { items, _ in
+            guard let onTaskDrop,
+                  let idString = items.first,
+                  let taskId = UUID(uuidString: idString) else {
+                return false
+            }
+            return onTaskDrop(taskId)
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
     }
 }

@@ -6,6 +6,7 @@ import UserNotifications
 public enum SettingsTab: String, CaseIterable, Identifiable {
     case appearance
     case lists
+    case quickEntry
     case reminders
     case storage
 
@@ -13,10 +14,11 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
 
     public var title: String {
         switch self {
-        case .appearance: return "外观与主题"
+        case .appearance: return "外观主题"
         case .lists: return "清单管理"
+        case .quickEntry: return "全局速记"
         case .reminders: return "定时提醒"
-        case .storage: return "数据与备份"
+        case .storage: return "数据备份"
         }
     }
 
@@ -24,6 +26,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return "paintbrush.fill"
         case .lists: return "list.bullet.rectangle.portrait.fill"
+        case .quickEntry: return "bolt.fill"
         case .reminders: return "bell.badge.fill"
         case .storage: return "externaldrive.fill"
         }
@@ -37,6 +40,7 @@ public struct SettingsSheet: View {
 
     let store: TodoStore
     @Bindable var notificationManager: NotificationManager
+    @Bindable var hotKeyManager: GlobalHotKeyManager
 
     @Binding var selectedTab: SettingsTab
     @Binding var themeStyle: AppThemeStyle
@@ -131,6 +135,8 @@ public struct SettingsSheet: View {
                             appearanceTab(palette: palette)
                         case .lists:
                             listsTab(palette: palette)
+                        case .quickEntry:
+                            quickEntryTab(palette: palette)
                         case .reminders:
                             remindersTab(palette: palette)
                         case .storage:
@@ -169,6 +175,25 @@ public struct SettingsSheet: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(isSendingTest)
+                    } else if selectedTab == .quickEntry {
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                QuickEntryPanelController.shared.show()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bolt.fill")
+                                Text("立即呼出悬浮速记预览")
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(palette.accentSoft, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.accentBorder, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
                     } else {
                         Text("当前风格：\(themeStyle.name)（\(appearanceMode.label)）")
                             .font(.system(size: 12, design: .monospaced))
@@ -188,7 +213,7 @@ public struct SettingsSheet: View {
                 .padding(.vertical, 12)
             }
         }
-        .frame(width: 700, height: 590)
+        .frame(width: 740, height: 590)
         .sheet(isPresented: $isLocalListEditorPresented) {
             ListEditorSheet(store: store, existingList: localEditingList) { toDelete in
                 handleListDelete(toDelete)
@@ -562,7 +587,150 @@ public struct SettingsSheet: View {
         }
     }
 
-    // MARK: - Tab 3: Daily Reminders
+    // MARK: - Tab 3: Global Quick Entry
+
+    private func quickEntryTab(palette: AuroraPalette) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Master Toggle & Live Registration Status
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("启用全局快捷键悬浮速记")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                    Text("在任意 App 中按下热键立即弹出悬浮输入框，回车保存后自动返回原窗口，无需申请辅助功能权限")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.mutedText)
+                }
+
+                Spacer()
+
+                Toggle("", isOn: $hotKeyManager.config.isEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(palette.accent)
+            }
+            .padding(12)
+            .background(palette.cardFill, in: RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+
+            // Registration Status Banner
+            HStack(spacing: 8) {
+                Image(systemName: hotKeyManager.isRegistered ? "checkmark.circle.fill" : (hotKeyManager.config.isEnabled ? "exclamationmark.triangle.fill" : "pause.circle.fill"))
+                    .foregroundStyle(hotKeyManager.isRegistered ? palette.success : (hotKeyManager.config.isEnabled ? palette.danger : palette.mutedText))
+                Text("热键状态：\(hotKeyManager.statusMessage)")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.primaryText)
+                Spacer()
+                if hotKeyManager.config.isEnabled && !hotKeyManager.isRegistered {
+                    Button("重新注册") {
+                        hotKeyManager.reregister()
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(11)
+            .background(
+                (hotKeyManager.isRegistered ? palette.success : (hotKeyManager.config.isEnabled ? palette.danger : palette.mutedText)).opacity(0.12),
+                in: RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
+                    .strokeBorder((hotKeyManager.isRegistered ? palette.success : palette.border).opacity(0.45), lineWidth: 1)
+            )
+
+            // Shortcut Preset Picker
+            VStack(alignment: .leading, spacing: 8) {
+                Text("选择全局呼出快捷键（若与其他软件冲突可一键更换）")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.primaryText)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(QuickEntryShortcutPreset.allCases) { preset in
+                        let selected = hotKeyManager.config.preset == preset
+                        Button {
+                            hotKeyManager.config.preset = preset
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(preset.displayLabel)
+                                        .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(selected ? palette.accent : palette.primaryText)
+                                    Text(preset.descriptionText)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(palette.mutedText)
+                                }
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                            .padding(11)
+                            .background(selected ? palette.accentSoft : palette.cardFill, in: RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
+                                    .strokeBorder(selected ? palette.accentBorder : palette.border, lineWidth: selected ? 1.3 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .disabled(!hotKeyManager.config.isEnabled)
+            .opacity(hotKeyManager.config.isEnabled ? 1.0 : 0.45)
+
+            // Default Target & Close-After-Save
+            VStack(spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("速记默认归属位置")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Text("呼出速记框时默认选中的待办目标，录入时仍可随时切换")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.mutedText)
+                    }
+                    Spacer()
+                    Picker("", selection: $hotKeyManager.config.defaultTarget) {
+                        ForEach(QuickEntryDefaultTarget.allCases) { target in
+                            Text(target.displayName).tag(target)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 150)
+                }
+                .padding(12)
+                .background(palette.cardFill, in: RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("回车保存后自动关闭并返回原窗口")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Text("无论此开关如何，随时可按 ⌘↩ 连续录入多条，按 Esc 立即关闭")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.mutedText)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $hotKeyManager.config.closeAfterSave)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(palette.accentSecondary)
+                }
+                .padding(12)
+                .background(palette.cardFill, in: RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
+            }
+            .disabled(!hotKeyManager.config.isEnabled)
+            .opacity(hotKeyManager.config.isEnabled ? 1.0 : 0.45)
+        }
+    }
+
+    // MARK: - Tab 4: Daily Reminders
 
     private func remindersTab(palette: AuroraPalette) -> some View {
         VStack(alignment: .leading, spacing: 12) {

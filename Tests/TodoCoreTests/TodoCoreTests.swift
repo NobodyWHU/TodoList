@@ -282,4 +282,86 @@ struct TodoCoreTests {
         #expect(remainingTasks[0].listId == listA.id)
         #expect(subCount == 0)
     }
+
+    @Test("QuickEntryConfig defaults to Option+Space and maps Carbon keycodes accurately")
+    func quickEntryShortcutPresets() throws {
+        let cfg = QuickEntryConfig.default
+        #expect(cfg.isEnabled == true)
+        #expect(cfg.preset == .optionSpace)
+        #expect(cfg.preset.displayLabel == "⌥ Space")
+        #expect(cfg.preset.carbonKeyCode == 49)
+        #expect(cfg.preset.carbonModifiers == 2048)
+        #expect(cfg.defaultTarget == .today)
+        #expect(cfg.closeAfterSave == true)
+
+        // Codable round-trip
+        let data = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(QuickEntryConfig.self, from: data)
+        #expect(decoded == cfg)
+
+        // Ensure all presets have unique display labels and valid non-zero modifiers
+        let labels = Set(QuickEntryShortcutPreset.allCases.map(\.displayLabel))
+        #expect(labels.count == QuickEntryShortcutPreset.allCases.count)
+        for preset in QuickEntryShortcutPreset.allCases {
+            #expect(preset.carbonModifiers > 0)
+        }
+    }
+
+    @Test("Task drag reordering persists manual sortOrder")
+    func taskManualReordering() throws {
+        let repo = try TodoRepository(inMemory: true)
+        let t1 = TodoTask(title: "任务 1", sortOrder: 0)
+        let t2 = TodoTask(title: "任务 2", sortOrder: 1)
+        let t3 = TodoTask(title: "任务 3", sortOrder: 2)
+        for t in [t1, t2, t3] { try repo.upsertTask(t) }
+
+        try repo.reorderTasks(orderedIds: [t3.id, t1.id, t2.id])
+        let fetched = try repo.fetchTasks()
+        let sorted = TaskFilterEngine.filteredTasks(
+            from: fetched,
+            selection: .smart(.all),
+            options: FilterOptions(sortOrder: .manual)
+        )
+        #expect(sorted.map(\.id) == [t3.id, t1.id, t2.id])
+    }
+
+    @Test("UndoHistory restores deleted list, tasks, and subtasks across undo and redo")
+    func undoRedoRestoration() throws {
+        let repo = try TodoRepository(inMemory: true)
+        var history = UndoHistory(maxSteps: 10)
+
+        let list = TodoList(name: "重要项目")
+        try repo.upsertList(list)
+        let tid = UUID()
+        let task = TodoTask(
+            id: tid,
+            listId: list.id,
+            title: "核心任务",
+            subtasks: [Subtask(taskId: tid, title: "子步骤 A")]
+        )
+        try repo.upsertTask(task)
+
+        // Snapshot before destructive delete
+        history.record(actionName: "删除清单", lists: try repo.fetchLists(), tasks: try repo.fetchTasks())
+        try repo.deleteList(id: list.id, strategy: .deleteTasks)
+        #expect(try repo.fetchLists().isEmpty)
+        #expect(try repo.fetchTasks().isEmpty)
+
+        // Undo restores list, task, and subtask
+        let prev = history.popUndo(currentLists: try repo.fetchLists(), currentTasks: try repo.fetchTasks())
+        #expect(prev != nil)
+        try repo.replaceAll(lists: prev!.lists, tasks: prev!.tasks)
+        let restoredTasks = try repo.fetchTasks()
+        #expect(try repo.fetchLists().count == 1)
+        #expect(restoredTasks.count == 1)
+        #expect(restoredTasks[0].subtasks.count == 1)
+        #expect(history.canRedo == true)
+
+        // Redo reapplies deletion
+        let next = history.popRedo(currentLists: try repo.fetchLists(), currentTasks: try repo.fetchTasks())
+        #expect(next != nil)
+        try repo.replaceAll(lists: next!.lists, tasks: next!.tasks)
+        #expect(try repo.fetchLists().isEmpty)
+        #expect(try repo.fetchTasks().isEmpty)
+    }
 }

@@ -31,6 +31,7 @@ public final class TodoStore {
     public var filterOptions: FilterOptions = FilterOptions()
 
     public var statusToast: String?
+    public var toastOffersUndo: Bool = false
     public var errorMessage: String?
 
     public var isListEditorPresented: Bool = false
@@ -41,6 +42,12 @@ public final class TodoStore {
 
     public var focusQuickAddToken: Int = 0
     public var focusSearchToken: Int = 0
+
+    private var undoHistory = UndoHistory(maxSteps: 40)
+    public var canUndo: Bool { undoHistory.canUndo }
+    public var canRedo: Bool { undoHistory.canRedo }
+    public var undoActionTitle: String { undoHistory.nextUndoActionName ?? "撤销" }
+    public var redoActionTitle: String { undoHistory.nextRedoActionName ?? "重做" }
 
     private var toastDismissTask: Task<Void, Never>?
 
@@ -110,13 +117,53 @@ public final class TodoStore {
         }
     }
 
-    public func showToast(_ message: String) {
+    public func showToast(_ message: String, allowUndo: Bool = false) {
         statusToast = message
+        toastOffersUndo = allowUndo && undoHistory.canUndo
         toastDismissTask?.cancel()
         toastDismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            try? await Task.sleep(nanoseconds: allowUndo ? 4_200_000_000 : 2_600_000_000)
             guard !Task.isCancelled else { return }
             self?.statusToast = nil
+            self?.toastOffersUndo = false
+        }
+    }
+
+    private func recordUndo(_ actionName: String) {
+        undoHistory.record(actionName: actionName, lists: lists, tasks: tasks)
+    }
+
+    public func undo() {
+        guard let previous = undoHistory.popUndo(currentLists: lists, currentTasks: tasks) else { return }
+        do {
+            try repository.replaceAll(lists: previous.lists, tasks: previous.tasks)
+            reload()
+            if case .list(let lid) = selection, !lists.contains(where: { $0.id == lid }) {
+                selection = .smart(.inbox)
+            }
+            if let sel = selectedTaskId, !tasks.contains(where: { $0.id == sel }) {
+                selectedTaskId = visibleTasks.first?.id
+            }
+            showToast("已撤销：\(previous.actionName)")
+        } catch {
+            errorMessage = "撤销失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func redo() {
+        guard let next = undoHistory.popRedo(currentLists: lists, currentTasks: tasks) else { return }
+        do {
+            try repository.replaceAll(lists: next.lists, tasks: next.tasks)
+            reload()
+            if case .list(let lid) = selection, !lists.contains(where: { $0.id == lid }) {
+                selection = .smart(.inbox)
+            }
+            if let sel = selectedTaskId, !tasks.contains(where: { $0.id == sel }) {
+                selectedTaskId = visibleTasks.first?.id
+            }
+            showToast("已重做：\(next.actionName)")
+        } catch {
+            errorMessage = "重做失败：\(error.localizedDescription)"
         }
     }
 
@@ -125,6 +172,7 @@ public final class TodoStore {
     @discardableResult
     public func createTask(
         title: String,
+        notes: String = "",
         targetSelection: NavigationSelection? = nil,
         priority: TaskPriority = .none
     ) -> TodoTask? {
@@ -149,12 +197,14 @@ public final class TodoStore {
             listId = lid
         }
 
+        let nextTopOrder = (tasks.map(\.sortOrder).min() ?? 0) - 1
         let newTask = TodoTask(
             listId: listId,
             title: trimmed,
+            notes: notes,
             priority: priority,
             dueDate: dueDate,
-            sortOrder: 0,
+            sortOrder: nextTopOrder,
             createdAt: Date(),
             updatedAt: Date()
         )
@@ -185,15 +235,23 @@ public final class TodoStore {
     }
 
     public func toggleTaskCompletion(_ id: UUID) {
+        let title = tasks.first(where: { $0.id == id })?.title ?? "待办"
+        let wasCompleted = tasks.first(where: { $0.id == id })?.isCompleted ?? false
+        recordUndo(wasCompleted ? "恢复待办" : "完成待办")
         do {
             try repository.toggleTaskCompletion(id: id)
             reload()
+            if !wasCompleted {
+                showToast("已完成「\(title)」", allowUndo: true)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     public func deleteTask(_ id: UUID) {
+        let title = tasks.first(where: { $0.id == id })?.title ?? "待办"
+        recordUndo("删除待办「\(title)」")
         do {
             try repository.deleteTask(id: id)
             if selectedTaskId == id {
@@ -203,18 +261,19 @@ public final class TodoStore {
             if selectedTaskId == nil {
                 selectedTaskId = visibleTasks.first?.id
             }
-            showToast("已删除待办")
+            showToast("已删除待办「\(title)」", allowUndo: true)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     public func rescheduleOverdueToToday() {
+        recordUndo("顺延逾期待办")
         do {
             let count = try repository.rescheduleOverdueToToday()
             reload()
             if count > 0 {
-                showToast("已将 \(count) 项逾期待办顺延至今天")
+                showToast("已将 \(count) 项逾期待办顺延至今天", allowUndo: true)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -222,15 +281,120 @@ public final class TodoStore {
     }
 
     public func clearCompletedTasks() {
+        recordUndo("清空已完成待办")
         do {
             let count = try repository.deleteCompletedTasks()
             if let sel = selectedTaskId, !tasks.contains(where: { $0.id == sel && !$0.isCompleted }) {
                 selectedTaskId = nil
             }
             reload()
-            showToast("已清理 \(count) 项已完成任务")
+            showToast("已清理 \(count) 项已完成任务", allowUndo: true)
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Drag & Drop Reorder / Move
+
+    @discardableResult
+    public func reorderTask(draggedId: UUID, onto targetId: UUID) -> Bool {
+        guard draggedId != targetId else { return false }
+        var visibleIds = visibleTasks.map(\.id)
+        guard let fromIndex = visibleIds.firstIndex(of: draggedId),
+              let toIndex = visibleIds.firstIndex(of: targetId) else {
+            return false
+        }
+
+        recordUndo("拖拽调整排序")
+
+        let moved = visibleIds.remove(at: fromIndex)
+        visibleIds.insert(moved, at: toIndex)
+
+        let visibleSet = Set(visibleIds)
+        let otherIds = tasks.map(\.id).filter { !visibleSet.contains($0) }
+        let fullOrder = visibleIds + otherIds
+
+        let switchedToManual = (filterOptions.sortOrder != .manual)
+        if switchedToManual {
+            filterOptions.sortOrder = .manual
+        }
+
+        do {
+            try repository.reorderTasks(orderedIds: fullOrder)
+            reload()
+            showToast(switchedToManual ? "已调整顺序（已自动切换为手动拖拽排序）" : "已调整待办顺序", allowUndo: true)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func moveTask(_ taskId: UUID, to destination: NavigationSelection) -> Bool {
+        guard var task = tasks.first(where: { $0.id == taskId }) else { return false }
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: Date())
+        let message: String
+
+        switch destination {
+        case .list(let listId):
+            guard let targetList = lists.first(where: { $0.id == listId }) else { return false }
+            if task.listId == listId && !task.isCompleted { return false }
+            recordUndo("移动待办至「\(targetList.name)」")
+            task.listId = listId
+            if task.isCompleted {
+                task.isCompleted = false
+                task.completedAt = nil
+            }
+            message = "已将「\(task.title)」移至「\(targetList.name)」"
+
+        case .smart(.inbox):
+            if task.listId == nil && !task.isCompleted { return false }
+            recordUndo("移回收集箱")
+            task.listId = nil
+            task.isCompleted = false
+            task.completedAt = nil
+            message = "已将「\(task.title)」移回收集箱"
+
+        case .smart(.today):
+            recordUndo("安排至今天")
+            task.dueDate = todayStart
+            task.isCompleted = false
+            task.completedAt = nil
+            message = "已将「\(task.title)」安排至今天"
+
+        case .smart(.upcoming):
+            recordUndo("安排至明天")
+            task.dueDate = cal.date(byAdding: .day, value: 1, to: todayStart)
+            task.isCompleted = false
+            task.completedAt = nil
+            message = "已将「\(task.title)」安排至明天"
+
+        case .smart(.completed):
+            if task.isCompleted { return false }
+            recordUndo("完成待办")
+            task.isCompleted = true
+            task.completedAt = Date()
+            message = "已完成「\(task.title)」"
+
+        case .smart(.all):
+            if !task.isCompleted { return false }
+            recordUndo("恢复待办")
+            task.isCompleted = false
+            task.completedAt = nil
+            message = "已恢复「\(task.title)」"
+        }
+
+        task.updatedAt = Date()
+        do {
+            try repository.upsertTask(task)
+            reload()
+            showToast(message, allowUndo: true)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -257,9 +421,11 @@ public final class TodoStore {
     }
 
     public func deleteSubtask(_ subtaskId: UUID) {
+        recordUndo("删除子任务")
         do {
             try repository.deleteSubtask(id: subtaskId)
             reload()
+            showToast("已删除子任务", allowUndo: true)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -324,6 +490,7 @@ public final class TodoStore {
 
     public func deleteList(_ id: UUID, strategy: ListDeleteStrategy = .moveTasksToInbox) {
         let name = lists.first(where: { $0.id == id })?.name ?? ""
+        recordUndo("删除清单「\(name)」")
         do {
             try repository.deleteList(id: id, strategy: strategy)
             if selection == .list(id) {
@@ -338,9 +505,9 @@ public final class TodoStore {
                 selectedTaskId = visibleTasks.first?.id
             }
             if strategy == .deleteTasks {
-                showToast("已删除清单「\(name)」及其下全部待办")
+                showToast("已删除清单「\(name)」及其下全部待办", allowUndo: true)
             } else {
-                showToast("已删除清单「\(name)」，其下待办已移回收集箱")
+                showToast("已删除清单「\(name)」，其下待办已移回收集箱", allowUndo: true)
             }
         } catch {
             errorMessage = error.localizedDescription

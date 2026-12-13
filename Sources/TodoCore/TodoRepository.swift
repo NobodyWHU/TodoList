@@ -377,6 +377,17 @@ public final class TodoRepository: @unchecked Sendable {
         try database.run("DELETE FROM todo_tasks WHERE is_completed = 1;")
     }
 
+    public func reorderTasks(orderedIds: [UUID]) throws {
+        try database.inTransaction {
+            for (index, id) in orderedIds.enumerated() {
+                try database.run(
+                    "UPDATE todo_tasks SET sort_order = ? WHERE id = ?;",
+                    bindings: [.integer(Int64(index)), .text(id.uuidString)]
+                )
+            }
+        }
+    }
+
     // MARK: - Subtasks
 
     public func addSubtask(taskId: UUID, title: String) throws -> Subtask {

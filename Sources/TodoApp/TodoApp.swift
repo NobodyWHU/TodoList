@@ -31,6 +31,7 @@ struct TodoListApp: App {
     @NSApplicationDelegateAdaptor(TodoAppDelegate.self) private var appDelegate
     @State private var store = TodoStore.makeDefault()
     @State private var notificationManager = NotificationManager.shared
+    @State private var hotKeyManager = GlobalHotKeyManager.shared
     @AppStorage("appThemeStyle") private var themeStyleRaw: String = AppThemeStyle.aurora.rawValue
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.dark.rawValue
     @AppStorage("enableAmbientGlow") private var enableAmbientGlow: Bool = true
@@ -64,6 +65,7 @@ struct TodoListApp: App {
             MainWorkspaceView(
                 store: store,
                 notificationManager: notificationManager,
+                hotKeyManager: hotKeyManager,
                 themeStyle: themeBinding,
                 appearanceMode: appearanceBinding,
                 enableAmbientGlow: $enableAmbientGlow,
@@ -75,6 +77,13 @@ struct TodoListApp: App {
             .frame(minWidth: 880, minHeight: 560)
             .onAppear {
                 notificationManager.start(with: store.counts)
+                QuickEntryPanelController.shared.configure(store: store) {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                hotKeyManager.start {
+                    QuickEntryPanelController.shared.toggle()
+                }
             }
             .onChange(of: store.tasks) { _, _ in
                 Task {
@@ -94,6 +103,12 @@ struct TodoListApp: App {
         .defaultSize(width: 1100, height: 690)
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("呼出悬浮速记面板 (\(hotKeyManager.config.preset.displayLabel))") {
+                    QuickEntryPanelController.shared.toggle()
+                }
+
+                Divider()
+
                 Button("新建待办") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
@@ -122,6 +137,28 @@ struct TodoListApp: App {
                 Button("从 JSON 备份恢复...") {
                     BackupFileManager.importJSON(store: store)
                 }
+            }
+
+            CommandGroup(replacing: .undoRedo) {
+                Button(store.canUndo ? "撤销：\(store.undoActionTitle)" : "撤销") {
+                    if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+                       textView.undoManager?.canUndo == true {
+                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                    } else if store.canUndo {
+                        store.undo()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: .command)
+
+                Button(store.canRedo ? "重做：\(store.redoActionTitle)" : "重做") {
+                    if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+                       textView.undoManager?.canRedo == true {
+                        NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+                    } else if store.canRedo {
+                        store.redo()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
             }
 
             CommandGroup(after: .appSettings) {

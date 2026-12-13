@@ -206,11 +206,12 @@ public struct TaskListView: View {
                                         onSelect: { store.selectedTaskId = task.id },
                                         onToggleComplete: { store.toggleTaskCompletion(task.id) },
                                         onMoveToday: {
-                                            var updated = task
-                                            updated.dueDate = Calendar.current.startOfDay(for: Date())
-                                            store.updateTask(updated)
+                                            _ = store.moveTask(task.id, to: .smart(.today))
                                         },
-                                        onDelete: { store.deleteTask(task.id) }
+                                        onDelete: { store.deleteTask(task.id) },
+                                        onReorderDrop: { draggedId in
+                                            store.reorderTask(draggedId: draggedId, onto: task.id)
+                                        }
                                     )
                                 }
                             }
@@ -304,8 +305,10 @@ private struct TaskRowCard: View {
     let onToggleComplete: () -> Void
     let onMoveToday: () -> Void
     let onDelete: () -> Void
+    let onReorderDrop: (UUID) -> Bool
 
     @State private var isHovered = false
+    @State private var isDropTargeted = false
 
     private static let shortDateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -395,11 +398,22 @@ private struct TaskRowCard: View {
             }
 
             Spacer(minLength: 0)
+
+            if isHovered {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(palette.mutedText.opacity(0.6))
+                    .padding(.top, 3)
+                    .help("拖动可调整排序，或拖入左侧任意清单 / 视图")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background {
-            if isSelected {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
+                    .fill(palette.accentSoft)
+            } else if isSelected {
                 RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
                     .fill(palette.activeCardGradient)
             } else {
@@ -409,11 +423,47 @@ private struct TaskRowCard: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous)
-                .strokeBorder(isSelected ? palette.accentBorder : (isHovered ? palette.accentBorder.opacity(0.45) : palette.border), lineWidth: 1)
+                .strokeBorder(
+                    isDropTargeted ? palette.accent : (isSelected ? palette.accentBorder : (isHovered ? palette.accentBorder.opacity(0.45) : palette.border)),
+                    lineWidth: isDropTargeted ? 1.8 : 1
+                )
         )
+        .overlay(alignment: .top) {
+            if isDropTargeted {
+                Capsule()
+                    .fill(palette.accentGradient)
+                    .frame(height: 2.5)
+                    .padding(.horizontal, 10)
+                    .offset(y: -2)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: palette.cornerRadius, style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
+        .draggable(task.id.uuidString) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(palette.accent)
+                Text(task.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.primaryText)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.accent, lineWidth: 1))
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let idString = items.first, let draggedId = UUID(uuidString: idString) else {
+                return false
+            }
+            return onReorderDrop(draggedId)
+        } isTargeted: { targeted in
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isDropTargeted = targeted
+            }
+        }
         .contextMenu {
             Button {
                 onToggleComplete()

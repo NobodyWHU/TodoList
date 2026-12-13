@@ -5,6 +5,7 @@ public struct MainWorkspaceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: TodoStore
     @Bindable var notificationManager: NotificationManager
+    @Bindable var hotKeyManager: GlobalHotKeyManager
     @Binding var themeStyle: AppThemeStyle
     @Binding var appearanceMode: AppearanceMode
     @Binding var enableAmbientGlow: Bool
@@ -218,14 +219,36 @@ public struct MainWorkspaceView: View {
                 }
             }
 
-            // Floating Status Toast
+            // Floating Status Toast (with inline Undo button for undoable actions)
             if let toast = store.statusToast {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(palette.success)
                     Text(toast)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(palette.primaryText)
+
+                    if store.toastOffersUndo && store.canUndo {
+                        Button {
+                            store.undo()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                Text("撤销")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("⌘Z")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .opacity(0.75)
+                            }
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(palette.accentSoft, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.accentBorder, lineWidth: 0.9))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
@@ -247,6 +270,7 @@ public struct MainWorkspaceView: View {
             SettingsSheet(
                 store: store,
                 notificationManager: notificationManager,
+                hotKeyManager: hotKeyManager,
                 selectedTab: $store.settingsTab,
                 themeStyle: $themeStyle,
                 appearanceMode: $appearanceMode,

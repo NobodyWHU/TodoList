@@ -75,6 +75,7 @@ public enum NavigationSelection: Hashable, Sendable {
 
 public enum TaskSortOrder: String, Codable, CaseIterable, Sendable, Hashable, Identifiable {
     case smartDefault
+    case manual
     case priorityDesc
     case dueDateAsc
     case createdDesc
@@ -84,6 +85,7 @@ public enum TaskSortOrder: String, Codable, CaseIterable, Sendable, Hashable, Id
     public var displayName: String {
         switch self {
         case .smartDefault: return "智能排序"
+        case .manual: return "手动拖拽排序"
         case .priorityDesc: return "按优先级"
         case .dueDateAsc: return "按截止日期"
         case .createdDesc: return "按创建时间"

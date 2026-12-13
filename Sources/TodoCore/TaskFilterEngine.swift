@@ -121,6 +121,12 @@ public enum TaskFilterEngine {
             }
 
             switch order {
+            case .manual:
+                if lhs.sortOrder != rhs.sortOrder {
+                    return lhs.sortOrder < rhs.sortOrder
+                }
+                return lhs.createdAt > rhs.createdAt
+
             case .smartDefault:
                 if lhs.dueDate != rhs.dueDate {
                     switch (lhs.dueDate, rhs.dueDate) {
