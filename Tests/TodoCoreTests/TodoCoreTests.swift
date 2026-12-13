@@ -204,4 +204,47 @@ struct TodoCoreTests {
         #expect(tasks[0].title == "跨重启持久化验证")
         #expect(tasks[0].priority == .high)
     }
+
+    @Test("Daily reminder defaults (12:00 & 20:00) and dynamic content generation")
+    func reminderScheduleAndContent() {
+        var config = ReminderConfig.default
+        #expect(config.isMasterEnabled == true)
+        #expect(config.noon.formattedTime == "12:00")
+        #expect(config.evening.formattedTime == "20:00")
+        #expect(config.activeSlots.count == 2)
+        #expect(config.summaryText == "12:00 · 20:00")
+
+        let countsWithTasks = ViewCounts(
+            smartCounts: [.today: 3, .inbox: 1],
+            listCounts: [:],
+            overdueCount: 1,
+            todayProgress: TodayProgress(completed: 2, total: 5)
+        )
+        let noonMsg = ReminderContentBuilder.makeContent(for: config.noon, counts: countsWithTasks)
+        #expect(noonMsg.title.contains("午间"))
+        #expect(noonMsg.body.contains("3 项待办未完成"))
+        #expect(noonMsg.body.contains("1 项已逾期"))
+
+        let eveningMsg = ReminderContentBuilder.makeContent(for: config.evening, counts: countsWithTasks)
+        #expect(eveningMsg.title.contains("晚间"))
+        #expect(eveningMsg.body.contains("2/5"))
+        #expect(eveningMsg.body.contains("3 项待收尾"))
+
+        let clearedCounts = ViewCounts(
+            smartCounts: [.today: 0, .inbox: 0],
+            listCounts: [:],
+            overdueCount: 0,
+            todayProgress: TodayProgress(completed: 4, total: 4)
+        )
+        let clearedEvening = ReminderContentBuilder.makeContent(for: config.evening, counts: clearedCounts)
+        #expect(clearedEvening.body.contains("全部清零"))
+
+        config.noon.isEnabled = false
+        #expect(config.activeSlots.count == 1)
+        #expect(config.summaryText == "20:00")
+
+        config.isMasterEnabled = false
+        #expect(config.activeSlots.isEmpty)
+        #expect(config.summaryText == "已关闭")
+    }
 }

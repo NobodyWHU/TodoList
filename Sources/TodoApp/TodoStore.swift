@@ -19,6 +19,7 @@ public final class TodoStore {
 
     public var isListEditorPresented: Bool = false
     public var editingList: TodoList?
+    public var isReminderSettingsPresented: Bool = false
 
     public var focusQuickAddToken: Int = 0
     public var focusSearchToken: Int = 0

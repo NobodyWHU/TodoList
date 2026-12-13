@@ -7,6 +7,7 @@ public struct MenuBarPopoverView: View {
     @Environment(\.openWindow) private var openWindow
 
     let store: TodoStore
+    let notificationManager: NotificationManager
     @Binding var appearanceMode: AppearanceMode
 
     @State private var activeTab: SmartView = .today
@@ -174,6 +175,21 @@ public struct MenuBarPopoverView: View {
                     .buttonStyle(.plain)
 
                     Spacer()
+
+                    Button {
+                        store.isReminderSettingsPresented = true
+                        openMainWindow()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: notificationManager.config.isMasterEnabled ? "bell.badge.fill" : "bell.slash")
+                                .font(.system(size: 11))
+                            Text(notificationManager.config.isMasterEnabled ? notificationManager.config.summaryText : "提醒")
+                                .font(.system(size: 10.5, design: .monospaced))
+                        }
+                        .foregroundStyle(notificationManager.config.isMasterEnabled ? palette.accentSecondary : palette.mutedText)
+                    }
+                    .buttonStyle(.plain)
+                    .help("每日定时提醒设置")
 
                     Button {
                         appearanceMode = (appearanceMode == .dark) ? .light : .dark

@@ -4,6 +4,7 @@ import TodoCore
 public struct MainWorkspaceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: TodoStore
+    @Bindable var notificationManager: NotificationManager
     @Binding var appearanceMode: AppearanceMode
 
     @FocusState private var isSearchFocused: Bool
@@ -108,6 +109,34 @@ public struct MainWorkspaceView: View {
                     .background(palette.cardFill, in: Capsule())
                     .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
 
+                    // Daily Reminder Settings Button
+                    Button {
+                        store.isReminderSettingsPresented = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: notificationManager.config.isMasterEnabled ? "bell.badge.fill" : "bell.slash")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(notificationManager.config.isMasterEnabled ? palette.accent : palette.mutedText)
+                            Text(notificationManager.config.isMasterEnabled ? notificationManager.config.summaryText : "提醒关闭")
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(notificationManager.config.isMasterEnabled ? palette.primaryText : palette.mutedText)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            notificationManager.config.isMasterEnabled ? palette.accentSoft : palette.cardFill,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                notificationManager.config.isMasterEnabled ? palette.accentBorder : palette.border,
+                                lineWidth: 1
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("配置每日定时提醒（默认 12:00 · 20:00）与开机自启")
+
                     // Backup / Export Menu
                     Menu {
                         Button {
@@ -182,6 +211,10 @@ public struct MainWorkspaceView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: store.statusToast)
         .sheet(isPresented: $store.isListEditorPresented) {
             ListEditorSheet(store: store, existingList: store.editingList)
+                .preferredColorScheme(appearanceMode.preferredColorScheme)
+        }
+        .sheet(isPresented: $store.isReminderSettingsPresented) {
+            ReminderSettingsSheet(store: store, notificationManager: notificationManager)
                 .preferredColorScheme(appearanceMode.preferredColorScheme)
         }
         .alert("操作提示", isPresented: Binding(

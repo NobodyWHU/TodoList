@@ -30,6 +30,7 @@ extension Notification.Name {
 struct TodoListApp: App {
     @NSApplicationDelegateAdaptor(TodoAppDelegate.self) private var appDelegate
     @State private var store = TodoStore.makeDefault()
+    @State private var notificationManager = NotificationManager.shared
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.dark.rawValue
     @Environment(\.openWindow) private var openWindow
 
@@ -46,10 +47,27 @@ struct TodoListApp: App {
 
     var body: some Scene {
         Window("TodoList", id: "main") {
-            MainWorkspaceView(store: store, appearanceMode: appearanceBinding)
+            MainWorkspaceView(
+                store: store,
+                notificationManager: notificationManager,
+                appearanceMode: appearanceBinding
+            )
                 .preferredColorScheme(currentAppearance.preferredColorScheme)
                 .frame(minWidth: 880, minHeight: 560)
+                .onAppear {
+                    notificationManager.start(with: store.counts)
+                }
+                .onChange(of: store.tasks) { _, _ in
+                    Task {
+                        await notificationManager.reschedule(counts: store.counts)
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .todoReopenMainWindow)) { _ in
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .todoOpenTodayFromNotification)) { _ in
+                    store.selection = .smart(.today)
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
@@ -87,6 +105,15 @@ struct TodoListApp: App {
                 }
             }
 
+            CommandGroup(after: .appSettings) {
+                Button("定时提醒设置 (12:00 / 20:00)...") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                    store.isReminderSettingsPresented = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+
             CommandMenu("导航") {
                 Button("收集箱") { store.selection = .smart(.inbox) }
                     .keyboardShortcut("1", modifiers: .command)
@@ -109,16 +136,18 @@ struct TodoListApp: App {
         }
 
         MenuBarExtra {
-            MenuBarPopoverView(store: store, appearanceMode: appearanceBinding)
+            MenuBarPopoverView(
+                store: store,
+                notificationManager: notificationManager,
+                appearanceMode: appearanceBinding
+            )
                 .preferredColorScheme(currentAppearance.preferredColorScheme)
         } label: {
             let todayCount = store.counts.count(for: .today)
             HStack(spacing: 4) {
                 Image(systemName: todayCount > 0 ? "checkmark.circle.fill" : "checkmark.circle")
-                if todayCount > 0 {
-                    Text("\(todayCount)")
-                        .monospacedDigit()
-                }
+                Text(todayCount > 0 ? "\(todayCount)" : "ToDo")
+                    .monospacedDigit()
             }
         }
         .menuBarExtraStyle(.window)
